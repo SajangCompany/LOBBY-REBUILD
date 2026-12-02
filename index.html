@@ -31,14 +31,16 @@ progress{width:100%;accent-color:#aaa}
 #rank p{margin:4px 0}
 #rank .me{color:#a9dcb2}
 .done{color:#a9dcb2}
+
+:root{color-scheme:dark;--accent:#e9c65b}body{background:#0c0d0f;color:#f2f2ef}main{max-width:680px;padding:18px 16px 40px}h1{font-size:clamp(30px,8vw,48px);line-height:1;margin:16px 0 8px;letter-spacing:-1px}main>p{color:#a6a6a6;margin:0 0 20px}section{background:#17191c;border:1px solid #303338;border-radius:14px;padding:16px;margin:12px 0}canvas{border-radius:12px;border:1px solid #303338}#progressText{font-size:22px;font-weight:800;margin-bottom:8px}progress{height:12px;accent-color:var(--accent)}#stats{gap:8px;margin-top:16px}#stats span{flex:1;background:#24262a;border-radius:8px;text-align:center;padding:12px 2px;font-weight:800;font-size:18px}#track{height:44px;border-radius:8px;overflow:hidden;background:#34373b}#target{background:#c4a345}#needle{background:white;box-shadow:0 0 8px white}#action{background:var(--accent);border:0;border-radius:10px;font-size:20px;font-weight:900;min-height:76px}#action:disabled{opacity:.5}input,select{border:1px solid #41444a;border-radius:8px;background:#101114}#msg{min-height:48px;font-size:13px;color:#b8bbc0;margin-bottom:0}#rank p{padding:10px 0;border-bottom:1px solid #303338}#departments{white-space:pre-line;font-size:14px}hr{border:0;border-top:1px solid #303338;margin:18px 0}.status{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}.status button{width:auto;padding:7px 10px;font-size:12px;background:#24262a;color:white;border:1px solid #444}.tag{color:var(--accent);font-size:11px;letter-spacing:2px;font-weight:800}#practice{background:transparent;color:#ddd;border:1px solid #444;margin-top:8px;font-size:14px}#practice[hidden]{display:none}body.playing #action{position:sticky;bottom:8px}small{font-size:12px}
 </style>
 </head>
 <body>
 <main>
   <small>SAJANG COMPANY / FACILITY MANAGEMENT</small>
-  <h1>LOBBY REBUILD</h1>
+  <div class="tag">FACILITY INCIDENT / 001</div><h1>LOBBY REBUILD</h1>
   <p>1층 로비 긴급 복구 프로젝트</p>
-  <canvas id="scene" role="img" aria-label="로비 복구 진행 장면"></canvas>
+  <div class="status"><small id="connection" role="status">공동 서버 연결 중</small><button id="retry">재연결</button></div><canvas id="scene" role="img" aria-label="로비 복구 진행 장면"></canvas>
 
   <section>
     <div id="progressText"></div>
@@ -54,7 +56,7 @@ progress{width:100%;accent-color:#aaa}
     <div id="stats"><span id="time">30초</span><span id="score">0점</span><span id="combo">0 COMBO</span></div>
     <div id="track"><div id="target"></div><div id="needle"></div></div>
     <button id="action">복구 작업 시작</button>
-    <p id="msg" aria-live="polite">초록색 구간에 맞춰 벽돌을 쌓으십시오. PC는 스페이스바도 사용 가능합니다.</p>
+    <button id="practice" hidden>서버 없이 연습하기 (기록 미반영)</button><p id="msg" aria-live="polite">초록색 구간에 맞춰 벽돌을 쌓으십시오. PC는 스페이스바도 사용 가능합니다.</p>
   </section>
 
   <section>
@@ -63,7 +65,7 @@ progress{width:100%;accent-color:#aaa}
     <hr><b>부서별 기여도</b><p id="departments"></p>
   </section>
 
-  <small id="connection">공동 서버 연결 중</small><br><small>초과근무 수당 없음</small>
+  <small>초과근무 수당 없음</small>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -71,14 +73,19 @@ const KEY='sc-rebuild',GOAL=100000,DUR=30000,PERIOD=1400,COOL=300;
 
 const API='https://script.google.com/macros/s/AKfycbwTdivqavomdUqTEDaCg0eOmx0HHqVB6xssaA8YgQDU97OUZ4E39EHH0FvMGdUfY94pTQ/exec';
 let shared={total:0,people:[],departments:[]}, pending=null, busy=false, ready=false;
-let running=false,start=0,last=0,score=0,combo=0,lockUntil=0,flashTimer=0;
+let practice=false, running=false,start=0,last=0,score=0,combo=0,lockUntil=0,flashTimer=0;
 const total=()=>shared.total;
 async function request(payload){
- const res=await fetch(API,payload?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)}:{cache:'no-store'});
- const data=await res.json();if(!data.ok)throw Error(data.error||'서버 오류');return data;
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),12000);
+ try{const res=await fetch(API,payload?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload),signal:controller.signal}:{cache:'no-store',signal:controller.signal});
+ if(!res.ok)throw Error('HTTP '+res.status);const data=await res.json();if(!data.ok)throw Error(data.error||'서버 오류');if(!Number.isFinite(data.total)||!Array.isArray(data.people)||!Array.isArray(data.departments))throw Error('응답 형식 불일치');return data;}finally{clearTimeout(timer)}
 }
-async function refresh(){if(busy||pending)return;busy=true;try{shared=await request();ready=true;renderProgress();renderRank();$('connection').textContent='공동 서버 연결 완료';}catch(e){$('connection').textContent='서버 연결 실패 · 잠시 후 재시도';}finally{busy=false;}}
-async function submit(){if(!pending||busy)return;busy=true;$('action').disabled=true;try{shared=await request(pending);pending=null;try{localStorage.removeItem('sc-rebuild-pending')}catch{};renderProgress();renderRank();$('msg').textContent='복구 기록 등록 완료.';$('action').textContent='다시 작업하기';}catch(e){$('msg').textContent='전송 실패. 버튼을 눌러 재시도하십시오.';$('action').textContent='기록 재전송';}finally{busy=false;$('action').disabled=false;}}
+function status(t){$('connection').textContent=t;}
+function errorText(e){return e.name==='AbortError'?'응답 시간 초과':e.message==='Failed to fetch'?'네트워크 또는 웹 앱 접근 권한 오류':e.message;}
+async function refresh(){if(busy||pending)return;busy=true;try{shared=await request();ready=true;renderProgress();renderRank();status('공동 서버 연결 완료');$('practice').hidden=true;}catch(e){ready=false;status('연결 실패 · '+errorText(e));$('practice').hidden=running;}finally{busy=false;}}
+async function submit(){if(!pending||busy)return;busy=true;$('action').disabled=true;try{shared=await request(pending);ready=true;pending=null;try{localStorage.removeItem('sc-rebuild-pending')}catch{};renderProgress();renderRank();status('공동 서버 연결 완료');$('msg').textContent='복구 기록 등록 완료.';$('action').textContent='다시 작업하기';}catch(e){status('전송 실패 · '+errorText(e));$('msg').textContent='기록을 보관했습니다. 버튼을 눌러 재시도하십시오.';$('action').textContent='기록 재전송';}finally{busy=false;$('action').disabled=false;}}
+$('retry').onclick=()=>pending?submit():refresh();
+$('practice').onclick=()=>{if(!running&&!pending){practice=true;act();}};
 try{pending=JSON.parse(localStorage.getItem('sc-rebuild-pending')||'null')}catch{}
 const posAt=ms=>{const p=(Math.max(0,ms)%PERIOD)/(PERIOD/2);return p>1?2-p:p};
 
@@ -87,21 +94,21 @@ const cv=$('scene'),c=cv.getContext('2d'),dpr=window.devicePixelRatio||1;
 cv.width=600*dpr;cv.height=220*dpr;c.scale(dpr,dpr);
 
 function drawScene(t){
-  c.fillStyle='#252525';c.fillRect(0,0,600,220);
-  c.fillStyle='#555';c.fillRect(0,175,600,45);
-  c.fillStyle='#ddd';c.font='18px sans-serif';c.fillText('SAJANG COMPANY',215,45);
-  const filled=Math.floor(Math.min(1,t/GOAL)*48);
-  for(let i=0;i<48;i++){
-    c.fillStyle=i<filled?'#999':'#333';
-    c.fillRect(35+i%12*45,65+Math.floor(i/12)*25,42,22);
-  }
-  c.fillStyle='#aaa';c.fillRect(210,120,180,55);
+  const p=Math.min(1,t/GOAL);c.fillStyle='#121417';c.fillRect(0,0,600,220);
+  c.fillStyle='#30343a';c.beginPath();c.moveTo(0,220);c.lineTo(130,150);c.lineTo(470,150);c.lineTo(600,220);c.fill();
+  c.fillStyle='#20242a';c.fillRect(130,18,340,132);c.strokeStyle='#42464d';c.strokeRect(130,18,340,132);
+  for(let i=0;i<24;i++){let x=140+i%8*40,y=24+Math.floor(i/8)*36;c.fillStyle=i<Math.floor(p*24)?'#73777b':'#24282d';c.fillRect(x,y,38,34);}
+  c.fillStyle='#d6d7d8';c.font='bold 13px sans-serif';c.textAlign='center';c.fillText('SAJANG COMPANY',300,52);
+  c.fillStyle='#45494e';c.fillRect(205,122,190,48);c.fillStyle='#777b80';c.fillRect(198,117,204,8);c.fillStyle='#ddd';c.font='11px sans-serif';c.fillText('RECEPTION',300,147);
+  for(let i=0;i<18-Math.floor(p*18);i++){let x=45+(i*83)%510,y=177+(i*17)%32;c.fillStyle=i%2?'#55595d':'#777b80';c.fillRect(x,y,14+i%4*4,7+i%3*3);}
+  c.fillStyle='#e9c65b';c.font='bold 12px sans-serif';c.textAlign='left';c.fillText(p>=1?'RESTORED':'1F / RECONSTRUCTION',12,16);
+  c.textAlign='start';
 }
 
 function renderRank(){
   const box=$('rank');box.replaceChildren();
   const rows=shared.people.map(r=>[r.dept+' / '+r.name,r.score]);
-  $('departments').textContent=shared.departments.map(r=>r.dept+' — '+r.score.toLocaleString()+'점').join(' | ');
+  $('departments').textContent=shared.departments.map(r=>r.dept+' — '+r.score.toLocaleString()+'점').join('\n');
   if(!rows.length){
     const p=document.createElement('p');p.textContent='아직 기록이 없습니다. 첫 작업자가 되십시오.';box.append(p);return;
   }
@@ -150,25 +157,25 @@ function tick(now){
 }
 
 async function finish(){
-  running=false;
+  running=false;document.body.classList.remove('playing');
   const name=$('name').value.trim();
-  if(score>0){pending={name,dept:$('dept').value,score,gameId:crypto.randomUUID()};try{localStorage.setItem('sc-rebuild-pending',JSON.stringify(pending))}catch{}}
+  if(score>0&&!practice){pending={name,dept:$('dept').value,score,gameId:crypto.randomUUID()};try{localStorage.setItem('sc-rebuild-pending',JSON.stringify(pending))}catch{}}
   lockUntil=performance.now()+1000; // 연타하다 바로 재시작되는 것 방지
   $('time').textContent='0초';
   $('action').textContent='다시 작업하기';
   $('name').disabled=$('dept').disabled=false;
   $('msg').textContent=score>0?`작업 종료. 벽돌 ${score}개 복구 완료.`:'작업 종료. 복구된 벽돌이 없습니다.';
   renderProgress();renderRank();
-  if(pending){$('action').textContent='기록 재전송';await submit();}
+  if(practice){practice=false;$('msg').textContent='연습 종료 · '+score+'점 (공동 기록 미반영)';$('practice').hidden=ready;}else if(pending){$('action').textContent='기록 재전송';await submit();}
 }
 
 function act(){
   const now=performance.now();
   if(!running){
-    if(pending){submit();return}if(busy||!ready){$('msg').textContent='서버 연결을 기다려 주십시오.';return}if(shared.total>=GOAL){$('msg').textContent='로비 복구가 완료되었습니다.';return}
+    if(pending){submit();return}if(!practice&&(busy||!ready)){$('msg').textContent='공동 서버 미연결. 재연결하거나 연습 모드를 이용하십시오.';$('practice').hidden=false;return}if(!practice&&shared.total>=GOAL){$('msg').textContent='로비 복구가 완료되었습니다.';return}
     if(now<lockUntil)return;
-    if(!$('name').value.trim()){$('msg').textContent='사원명을 입력하십시오.';$('name').focus();return}
-    running=true;start=now;last=0;score=combo=0;
+    if(!practice&&!$('name').value.trim()){$('msg').textContent='사원명을 입력하십시오.';$('name').focus();return}
+    running=true;document.body.classList.add('playing');$('practice').hidden=true;start=now;last=0;score=combo=0;
     $('name').disabled=$('dept').disabled=true;
     $('action').textContent='벽돌 쌓기';
     $('time').textContent=Math.ceil(DUR/1000)+'초';
