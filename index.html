@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SC : LOBBY REBUILD</title>
+<style>
+*{box-sizing:border-box}
+body{background:#141414;color:#eee;font:16px/1.5 system-ui,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;margin:0}
+main{max-width:620px;margin:auto;padding:24px}
+small{color:#aaa}
+h1{letter-spacing:2px}
+p{line-height:1.6}
+section{border:1px solid #555;padding:18px;margin:16px 0}
+button,input,select{font:inherit;padding:12px;border:1px solid #777;border-radius:3px}
+button{background:#eee;color:#111;width:100%;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #75967c;outline-offset:2px}
+#action{min-height:64px}
+#reset{background:none;color:#aaa;width:auto;padding:6px 10px;margin-top:10px;font-size:14px}
+#reset:disabled{opacity:.4;cursor:default}
+input,select{background:#222;color:#eee;width:100%;margin:5px 0}
+input:disabled,select:disabled{opacity:.6}
+canvas{width:100%;height:auto;aspect-ratio:600/220;background:#222;display:block}
+progress{width:100%;accent-color:#aaa}
+#track{height:30px;background:#444;position:relative;margin:20px 0;transition:background .15s}
+#track.miss{background:#6b3a3a}
+#target{position:absolute;left:40%;width:20%;height:100%;background:#75967c;transition:background .15s}
+#track.hit #target{background:#a9dcb2}
+#needle{position:absolute;left:0;width:4px;height:100%;background:#fff}
+#stats{display:flex;justify-content:space-between}
+#rank p{margin:4px 0}
+#rank .me{color:#a9dcb2}
+.done{color:#a9dcb2}
+</style>
+</head>
+<body>
+<main>
+  <small>SAJANG COMPANY / FACILITY MANAGEMENT</small>
+  <h1>LOBBY REBUILD</h1>
+  <p>1층 로비 긴급 복구 프로젝트</p>
+  <canvas id="scene" role="img" aria-label="로비 복구 진행 장면"></canvas>
+
+  <section>
+    <div id="progressText"></div>
+    <progress id="progress" max="100000" aria-label="복구율"></progress>
+    <small>복구 비용 부담자: 나무꾼</small>
+  </section>
+
+  <section>
+    <input id="name" placeholder="사원명" maxlength="30" aria-label="사원명" autocomplete="off">
+    <select id="dept" aria-label="부서">
+      <option>전략기획실</option><option>특수사업부</option><option>기록관리실</option><option>크리에이티브팀</option><option>기타 부서</option>
+    </select>
+    <div id="stats"><span id="time">30초</span><span id="score">0점</span><span id="combo">0 COMBO</span></div>
+    <div id="track"><div id="target"></div><div id="needle"></div></div>
+    <button id="action">복구 작업 시작</button>
+    <p id="msg" aria-live="polite">초록색 구간에 맞춰 벽돌을 쌓으십시오. PC는 스페이스바도 사용 가능합니다.</p>
+  </section>
+
+  <section>
+    <b>전체 사원 복구 기여 기록 TOP 10</b>
+    <div id="rank"></div>
+    <hr><b>부서별 기여도</b><p id="departments"></p>
+  </section>
+
+  <small id="connection">공동 서버 연결 중</small><br><small>초과근무 수당 없음</small>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='sc-rebuild',GOAL=100000,DUR=30000,PERIOD=1400,COOL=300;
+
+const API='https://script.google.com/macros/s/AKfycbwTdivqavomdUqTEDaCg0eOmx0HHqVB6xssaA8YgQDU97OUZ4E39EHH0FvMGdUfY94pTQ/exec';
+let shared={total:0,people:[],departments:[]}, pending=null, busy=false, ready=false;
+let running=false,start=0,last=0,score=0,combo=0,lockUntil=0,flashTimer=0;
+const total=()=>shared.total;
+async function request(payload){
+ const res=await fetch(API,payload?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)}:{cache:'no-store'});
+ const data=await res.json();if(!data.ok)throw Error(data.error||'서버 오류');return data;
+}
+async function refresh(){if(busy||pending)return;busy=true;try{shared=await request();ready=true;renderProgress();renderRank();$('connection').textContent='공동 서버 연결 완료';}catch(e){$('connection').textContent='서버 연결 실패 · 잠시 후 재시도';}finally{busy=false;}}
+async function submit(){if(!pending||busy)return;busy=true;$('action').disabled=true;try{shared=await request(pending);pending=null;try{localStorage.removeItem('sc-rebuild-pending')}catch{};renderProgress();renderRank();$('msg').textContent='복구 기록 등록 완료.';$('action').textContent='다시 작업하기';}catch(e){$('msg').textContent='전송 실패. 버튼을 눌러 재시도하십시오.';$('action').textContent='기록 재전송';}finally{busy=false;$('action').disabled=false;}}
+try{pending=JSON.parse(localStorage.getItem('sc-rebuild-pending')||'null')}catch{}
+const posAt=ms=>{const p=(Math.max(0,ms)%PERIOD)/(PERIOD/2);return p>1?2-p:p};
+
+// 캔버스: 고해상도 화면 대응
+const cv=$('scene'),c=cv.getContext('2d'),dpr=window.devicePixelRatio||1;
+cv.width=600*dpr;cv.height=220*dpr;c.scale(dpr,dpr);
+
+function drawScene(t){
+  c.fillStyle='#252525';c.fillRect(0,0,600,220);
+  c.fillStyle='#555';c.fillRect(0,175,600,45);
+  c.fillStyle='#ddd';c.font='18px sans-serif';c.fillText('SAJANG COMPANY',215,45);
+  const filled=Math.floor(Math.min(1,t/GOAL)*48);
+  for(let i=0;i<48;i++){
+    c.fillStyle=i<filled?'#999':'#333';
+    c.fillRect(35+i%12*45,65+Math.floor(i/12)*25,42,22);
+  }
+  c.fillStyle='#aaa';c.fillRect(210,120,180,55);
+}
+
+function renderRank(){
+  const box=$('rank');box.replaceChildren();
+  const rows=shared.people.map(r=>[r.dept+' / '+r.name,r.score]);
+  $('departments').textContent=shared.departments.map(r=>r.dept+' — '+r.score.toLocaleString()+'점').join(' | ');
+  if(!rows.length){
+    const p=document.createElement('p');p.textContent='아직 기록이 없습니다. 첫 작업자가 되십시오.';box.append(p);return;
+  }
+  const me=$('dept').value+' / '+$('name').value.trim();
+  rows.forEach(([k,v],i)=>{
+    const p=document.createElement('p');
+    p.textContent=`${i+1}. ${k} — ${v.toLocaleString()}점`;
+    if(k===me)p.className='me';
+    box.append(p);
+  });
+}
+
+function renderProgress(){
+  const t=total();
+  $('progress').value=Math.min(t,GOAL);
+  const done=t>=GOAL;
+  $('progressText').textContent=done
+    ?`복구 완료 · ${t.toLocaleString()} / ${GOAL.toLocaleString()}`
+    :`복구율 ${(t/1000).toFixed(2)}% · ${t.toLocaleString()} / ${GOAL.toLocaleString()}`;
+  $('progressText').classList.toggle('done',done);
+  drawScene(t);
+}
+
+function setStats(){
+  $('score').textContent=score+'점';
+  $('combo').textContent=combo+' COMBO';
+}
+
+function flash(ok){
+  const tr=$('track');
+  tr.classList.remove('hit','miss');
+  tr.classList.add(ok?'hit':'miss');
+  clearTimeout(flashTimer);
+  flashTimer=setTimeout(()=>tr.classList.remove('hit','miss'),150);
+  if(!ok&&navigator.vibrate)try{navigator.vibrate(20)}catch{}
+}
+
+function tick(now){
+  if(!running)return;
+  const el=now-start;
+  if(el>=DUR){finish();return}
+  const p=posAt(el);
+  $('needle').style.left=`calc((100% - 4px) * ${p})`;
+  $('time').textContent=Math.ceil((DUR-el)/1000)+'초';
+  requestAnimationFrame(tick);
+}
+
+async function finish(){
+  running=false;
+  const name=$('name').value.trim();
+  if(score>0){pending={name,dept:$('dept').value,score,gameId:crypto.randomUUID()};try{localStorage.setItem('sc-rebuild-pending',JSON.stringify(pending))}catch{}}
+  lockUntil=performance.now()+1000; // 연타하다 바로 재시작되는 것 방지
+  $('time').textContent='0초';
+  $('action').textContent='다시 작업하기';
+  $('name').disabled=$('dept').disabled=false;
+  $('msg').textContent=score>0?`작업 종료. 벽돌 ${score}개 복구 완료.`:'작업 종료. 복구된 벽돌이 없습니다.';
+  renderProgress();renderRank();
+  if(pending){$('action').textContent='기록 재전송';await submit();}
+}
+
+function act(){
+  const now=performance.now();
+  if(!running){
+    if(pending){submit();return}if(busy||!ready){$('msg').textContent='서버 연결을 기다려 주십시오.';return}if(shared.total>=GOAL){$('msg').textContent='로비 복구가 완료되었습니다.';return}
+    if(now<lockUntil)return;
+    if(!$('name').value.trim()){$('msg').textContent='사원명을 입력하십시오.';$('name').focus();return}
+    running=true;start=now;last=0;score=combo=0;
+    $('name').disabled=$('dept').disabled=true;
+    $('action').textContent='벽돌 쌓기';
+    $('time').textContent=Math.ceil(DUR/1000)+'초';
+    $('msg').textContent='작업 개시.';
+    setStats();
+    requestAnimationFrame(tick);
+    return;
+  }
+  if(now-start>=DUR||now-last<COOL)return;
+  last=now;
+  // 입력 순간의 바늘 위치로 판정 (바늘 중심 기준)
+  const w=$('track').clientWidth||1;
+  const center=(posAt(now-start)*(w-4)+2)/w;
+  const ok=center>=.4&&center<=.6;
+  if(ok){
+    combo++;score+=10+Math.min(combo,10)*2;
+    $('msg').textContent='정상 시공. 계속 작업하십시오.';
+  }else{
+    combo=0;
+    $('msg').textContent='시공 오류. 나무꾼의 전철을 밟지 마십시오.';
+  }
+  flash(ok);setStats();renderProgress();
+}
+
+// 터치/마우스는 pointerdown으로 즉시 반응, 키보드(Enter)는 click으로 처리
+$('action').addEventListener('pointerdown',e=>{e.preventDefault();act()});
+$('action').addEventListener('click',e=>{if(e.detail===0)act()});
+
+document.addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.repeat)return;
+  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
+  e.preventDefault();act();
+});
+document.addEventListener('keyup',e=>{
+  if(e.code==='Space'&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))e.preventDefault();
+});
+
+$('name').addEventListener('input',renderRank);
+$('dept').addEventListener('change',renderRank);
+
+renderProgress();renderRank();if(pending){$('action').textContent='기록 재전송';submit().then(refresh)}else refresh();setInterval(refresh,15000);
+</script>
+</body>
+</html>
