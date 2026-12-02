@@ -87,14 +87,16 @@ let shared={total:0,people:[],departments:[]}, pending=null, busy=false, ready=f
 let practice=false, running=false,start=0,last=0,score=0,combo=0,lockUntil=0,flashTimer=0;
 const total=()=>shared.total;
 async function request(payload){
- const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),12000);
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),30000);
  try{const res=await fetch(API,payload?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload),signal:controller.signal}:{cache:'no-store',signal:controller.signal});
  if(!res.ok)throw Error('HTTP '+res.status);const data=await res.json();if(!data.ok)throw Error(data.error||'서버 오류');if(!Number.isFinite(data.total)||!Array.isArray(data.people)||!Array.isArray(data.departments))throw Error('응답 형식 불일치');return data;}finally{clearTimeout(timer)}
 }
 function status(t){$('connection').textContent=t;}
 function errorText(e){return e.name==='AbortError'?'응답 시간 초과':e.message==='Failed to fetch'?'네트워크 또는 웹 앱 접근 권한 오류':e.message;}
-async function refresh(){if(busy||pending)return;busy=true;try{shared=await request();ready=true;renderProgress();renderRank();status('공동 서버 연결 완료');$('practice').hidden=true;}catch(e){ready=false;status('연결 실패 · '+errorText(e));$('practice').hidden=running;}finally{busy=false;}}
-async function submit(){if(!pending||busy)return;busy=true;$('action').disabled=true;try{shared=await request(pending);ready=true;pending=null;try{localStorage.removeItem('sc-rebuild-pending')}catch{};renderProgress();renderRank();status('공동 서버 연결 완료');$('msg').textContent='복구 기록 등록 완료.';$('action').textContent='다시 작업하기';}catch(e){status('전송 실패 · '+errorText(e));$('msg').textContent='기록을 보관했습니다. 버튼을 눌러 재시도하십시오.';$('action').textContent='기록 재전송';}finally{busy=false;$('action').disabled=false;}}
+let retryTimer=0,retryCount=0;
+function scheduleRetry(){clearTimeout(retryTimer);const delay=Math.min(90000,5000*2**Math.min(retryCount++,4))+Math.random()*5000;retryTimer=setTimeout(()=>pending?submit():refresh(),delay);}
+async function refresh(){if(busy||pending||running)return;busy=true;try{shared=await request();ready=true;retryCount=0;clearTimeout(retryTimer);renderProgress();renderRank();status('공동 서버 연결 완료');$('practice').hidden=true;}catch(e){status((ready?'갱신 지연 · 자동 재연결 중 · ':'연결 실패 · 자동 재연결 중 · ')+errorText(e));$('practice').hidden=ready||running;scheduleRetry();}finally{busy=false;}}
+async function submit(){if(!pending||busy)return;busy=true;$('action').disabled=true;try{shared=await request(pending);ready=true;pending=null;retryCount=0;clearTimeout(retryTimer);try{localStorage.removeItem('sc-rebuild-pending')}catch{};renderProgress();renderRank();status('공동 서버 연결 완료');$('msg').textContent='복구 기록 등록 완료.';$('action').textContent='다시 작업하기';}catch(e){status('전송 실패 · '+errorText(e));$('msg').textContent='기록을 보관했습니다. 자동 재전송 예정입니다.';$('action').textContent='기록 재전송';scheduleRetry();}finally{busy=false;$('action').disabled=false;}}
 $('retry').onclick=()=>pending?submit():refresh();
 $('practice').onclick=()=>{if(!running&&!pending){practice=true;act();}};
 try{pending=JSON.parse(localStorage.getItem('sc-rebuild-pending')||'null')}catch{}
@@ -233,7 +235,8 @@ document.addEventListener('keyup',e=>{
 $('name').addEventListener('input',renderRank);
 $('dept').addEventListener('change',renderRank);
 
-renderProgress();renderRank();if(pending){$('action').textContent='기록 재전송';submit().then(refresh)}else refresh();setInterval(refresh,15000);
+renderProgress();renderRank();if(pending){$('action').textContent='기록 재전송';submit().then(refresh)}else refresh();function poll(){setTimeout(async()=>{if(!document.hidden&&!running&&!pending)await refresh();poll()},60000+Math.random()*30000)}poll();
+window.addEventListener("online",()=>{if(pending)submit();else refresh()});
 </script>
 </body>
 </html>
